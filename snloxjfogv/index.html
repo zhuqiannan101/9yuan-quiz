@@ -325,7 +325,7 @@ function sentAt(p, t){
 }
 au.addEventListener('timeupdate', () => {
   if (st.view !== 'learn') return;
-  if (!au.paused && lastT != null) { const dt = au.currentTime - lastT; if (dt > 0 && dt < 3) { const real = dt/(au.playbackRate||1); pageSec += real; st.stageSec[st.cur.s] = (st.stageSec[st.cur.s]||0) + real; stat(st.cur.s).play += real; } }
+  if (!au.paused && lastT != null) { const dt = au.currentTime - lastT; if (dt > 0 && dt < 3) { const real = dt/(au.playbackRate||1); pageSec += real; st.stageSec[st.cur.s] = (st.stageSec[st.cur.s]||0) + real; stat(st.cur.s).play += real; if (window.EGG) EGG.tick(real); } }
   lastT = au.currentTime;
   const p = curPage(); const tm = pageTiming(p);
   const total = tm.durs.reduce((a,b)=>a+b,0);
@@ -444,7 +444,19 @@ function renderReview(){ window.REVIEW = 1;
 }
 // 课程锁：cfg.lock = 口令的哈希。未开放期间只有输入口令的人能进（口令存在本机，输一次即可）
 const lockH = s => { let h = 2166136261; for (const c of s + '|' + CFG.key) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; } return h.toString(36); };
-let UNL = ''; function locked(){ if (!CFG.lock) return false; let ok = UNL; try { ok = localStorage.getItem('unlock_' + CFG.key) || UNL; } catch(e) {} return ok !== CFG.lock; }
+let UNL = '', WHO_OK = false, PRE_NAME = '';
+function locked(){ if (!CFG.lock) return false; if (UNL === CFG.lock) return false; if (Array.isArray(CFG.allow) && CFG.allow.length) return true; let ok = ''; try { ok = localStorage.getItem('unlock_' + CFG.key) || ''; } catch(e) {} return ok !== CFG.lock; }
+/* 同一台电脑换人：当前进度按姓名存档，换成对方的存档或新进度 */
+function switchTo(nm){ if (st.name === nm) return; try { if (st.name) localStorage.setItem(KEY + '@' + st.name, JSON.stringify(st)); const a = localStorage.getItem(KEY + '@' + nm); st = a ? JSON.parse(a) : fresh(); } catch(e) { st = fresh(); } save(); buildStages(); }
+function renderWho(){
+  $('#app').innerHTML = `<section style="max-width:440px;margin:12vh auto;background:#fff;border-radius:16px;padding:28px;text-align:center;box-shadow:0 4px 20px rgba(0,0,0,.06)">
+    <div style="font-size:40px">👋</div><h2 style="margin:8px 0">${esc(CFG.title)}</h2>
+    <p>这台电脑上次学习的是：<b style="font-size:18px">${esc(st.name)}</b>${st.team ? '（' + esc(st.team) + '）' : ''}</p>
+    <p class="muted" style="font-size:13px">如果不是你，请点「不是我」，用自己的名字学习，别人的进度会保留。</p>
+    <div class="row" style="justify-content:center;margin-top:14px"><button class="btn" id="whoYes">是我，继续学习</button><button class="btn ghost" id="whoNo">不是我</button></div></section>`;
+  $('#whoYes').onclick = () => { WHO_OK = true; render(); };
+  $('#whoNo').onclick = () => { try { localStorage.setItem(KEY + '@' + st.name, JSON.stringify(st)); } catch(e) {} st = fresh(); save(); buildStages(); WHO_OK = true; render(); };
+}
 function renderLock(){
   const AL = Array.isArray(CFG.allow) && CFG.allow.length;
   $('#app').innerHTML = `<section style="max-width:420px;margin:12vh auto;background:#fff;border-radius:16px;padding:28px;text-align:center;box-shadow:0 4px 20px rgba(0,0,0,.06)">
@@ -454,13 +466,15 @@ function renderLock(){
     <button id="lkb" class="btn" style="margin-top:10px;width:100%">进入</button><p id="lkm" class="muted" style="color:#dc2626" hidden>${AL ? '名单里没有这个姓名，请确认后再试，或联系培训老师' : '口令不对'}</p></section>`;
   const go = () => { const v = $('#lk').value.trim(), nm = v.replace(/\s/g, '');
     const okPw = lockH(v) === CFG.lock, okNm = AL && CFG.allow.includes(lockH('n:' + nm));
-    if (okPw || okNm) { UNL = CFG.lock; try { localStorage.setItem('unlock_' + CFG.key, CFG.lock); } catch(e) {}
-      if (okNm && !st.name) { st.name = nm; save(); }
+    if (okPw || okNm) { UNL = CFG.lock;
+      if (okNm) { switchTo(nm); PRE_NAME = nm; WHO_OK = true; } else { try { localStorage.setItem('unlock_' + CFG.key, CFG.lock); } catch(e) {} }
       render(); } else $('#lkm').hidden = false; };
   $('#lkb').onclick = go; $('#lk').onkeydown = e => { if (e.key === 'Enter') go(); };
 }
 function render(){
   if (locked()) return renderLock();
+  if (st.name && !WHO_OK) return renderWho();
+  WHO_OK = true;
   if (st.view === 'learn') return renderLearn();
   if (st.view === 'quiz') return renderQuiz();
   renderHome();
@@ -479,9 +493,9 @@ function renderHome(){
       ${started ? `<div class="row" style="justify-content:flex-start">
           <button class="btn" id="resume">${done?'回看课程':'继续学习'}</button>
           ${done?'<button class="btn soft" id="cert">查看成绩单</button>':''}
-          <button class="btn ghost" id="reset">换人 / 重新开始</button></div>`
+          <button class="btn ghost" id="reset">换人</button></div>`
       : `<form id="nameForm"><label for="nm">学员姓名</label>
-          <input id="nm" required maxlength="20" placeholder="请输入真实姓名" autocomplete="name">
+          <input id="nm" required maxlength="20" placeholder="请输入真实姓名" autocomplete="name"${PRE_NAME ? ` value="${esc(PRE_NAME)}" readonly` : ''}>
           ${CFG.depts ? `<span>部门（可多选）</span><div class="chips">${CFG.depts.map(d=>`<label class="chip"><input type="checkbox" name="dept" value="${esc(d)}"> ${esc(d)}</label>`).join('')}</div>
           ${CFG.skus ? `<span>SKU（可多选）</span><div class="chips">${CFG.skus.map(d=>`<label class="chip"><input type="checkbox" name="sku" value="${esc(d)}"> ${esc(d)}</label>`).join('')}</div>` : ''}`
           : `<label for="tm">职场 / 团队</label>
@@ -507,6 +521,7 @@ function renderHome(){
   const f = $('#nameForm');
   if (f) f.onsubmit = e => { e.preventDefault();
     const v = $('#nm').value.trim(); const pick = n => [...document.querySelectorAll(`input[name="${n}"]:checked`)].map(x => x.value); if (v === '审核') { renderReview(); return; }
+    try { const a = localStorage.getItem(KEY + '@' + v.replace(/\s/g, '')); if (a) { localStorage.removeItem(KEY + '@' + v.replace(/\s/g, '')); st = JSON.parse(a); save(); buildStages(); render(); return; } } catch(e) {}
     let t = '', extra = '';
     if (CFG.depts) {
       const ds = pick('dept'), ks = pick('sku'), m = $('#formMsg');
@@ -520,8 +535,8 @@ function renderHome(){
   const r = $('#resume'); if (r) r.onclick = () => { report({event:'进入课程', detail:'继续学习'}); startStage(Math.min(st.unlocked, STAGES.length-1), true); };
   const c = $('#cert'); if (c) c.onclick = () => showQuiz('final');
   const x = $('#reset'); if (x) x.onclick = () => {
-    if (x.dataset.armed){ st = fresh(); save(); buildStages(); render(); return; }
-    x.dataset.armed = 1; x.textContent = '再点一次确认清空记录';
+    if (x.dataset.armed){ try { if (st.name) localStorage.setItem(KEY + '@' + st.name, JSON.stringify(st)); } catch(e) {} st = fresh(); save(); buildStages(); render(); return; }
+    x.dataset.armed = 1; x.textContent = '再点一次确认换人（你的进度会保留）';
     const m = $('#resetMsg'); m.hidden = false; m.textContent = '清空后本机的学习进度和成绩都会删除。';
   };
 }
@@ -605,7 +620,9 @@ function onPageEnd(){
   const nb = $('#next'); if (nb) nb.disabled = false;
   if (pendingAfter) { const f = pendingAfter; pendingAfter = null; if (f.page === p.p) return f(); }
   if (p.interact && (first || !st.answered?.[p.p])) return askInteract(p);
-  setTimeout(() => { if (!playing && st.view==='learn' && curPage()===p && !document.querySelector('.modal')) nextPage(); }, 1200);
+  const auto = () => { if (!playing && st.view==='learn' && curPage()===p && !document.querySelector('.modal')) nextPage(); };
+  if (window.EGG && CFG.eggs && first && EGG.due() && st.cur.p < curStage().pages.length-1) return setTimeout(() => { if (!playing && st.view==='learn' && curPage()===p) EGG.drop(auto); }, 800);
+  setTimeout(auto, 1200);
 }
 
 /* ---------- 随堂互动题 ---------- */
@@ -659,7 +676,7 @@ function askInteract(p){
 
 /* ---------- 阶段小测 / 综合测试 ---------- */
 let quizState = null;
-function showQuiz(which){ st.view = 'quiz'; st.quiz = which; save(); quizState = {sel:{}, result:null};
+function showQuiz(which){ if (window.EGG) EGG.reset(); st.view = 'quiz'; st.quiz = which; save(); quizState = {sel:{}, result:null};
   report({event:'进入测试', stage: which === 'final' ? '本章综合测试' : stageLabel(which)});
   renderQuiz(); window.scrollTo(0,0); }
 function stageDetail(k){ const s = stat(k); return `本关播放 ${mins(s.play)} 分｜占用 ${mins(s.occ)} 分｜时间差 ${mins(Math.max(0,s.occ-s.play))} 分｜暂停 ${s.pn} 次 ${mins(s.ps)} 分｜卡顿 ${s.kn} 次 ${mins(s.ks)} 分｜测试中切屏 ${s.qn||0} 次 ${Math.round(s.qs||0)} 秒`; }
