@@ -94,6 +94,8 @@ details.full p{white-space:pre-wrap;margin:8px 0 0}
 .opt.sel{border-color:var(--brand);background:var(--brand-soft)}
 .opt.right{border-color:var(--ok);background:var(--ok-soft)}
 .opt.wrong{border-color:var(--bad);background:var(--bad-soft)}
+.opt.miss{border-style:dashed;border-width:2px}
+.otag{margin-left:auto;padding-left:10px;font-style:normal;font-size:12px;font-weight:700;white-space:nowrap;color:var(--muted)}.opt.right .otag{color:var(--ok)}.opt.wrong .otag{color:var(--bad)}.opt.miss .otag{color:#b7791f}
 .fb{border-radius:10px;padding:10px 12px;font-weight:600}
 .fb.ok{background:var(--ok-soft);color:var(--ok)}
 .fb.no{background:var(--bad-soft);color:var(--bad)}
@@ -448,6 +450,18 @@ let UNL = '', WHO_OK = false, PRE_NAME = '';
 function locked(){ if (!CFG.lock) return false; if (UNL === CFG.lock) return false; if (Array.isArray(CFG.allow) && CFG.allow.length) return true; let ok = ''; try { ok = localStorage.getItem('unlock_' + CFG.key) || ''; } catch(e) {} return ok !== CFG.lock; }
 /* 同一台电脑换人：当前进度按姓名存档，换成对方的存档或新进度 */
 function switchTo(nm){ if (st.name === nm) return; try { if (st.name) localStorage.setItem(KEY + '@' + st.name, JSON.stringify(st)); const a = localStorage.getItem(KEY + '@' + nm); st = a ? JSON.parse(a) : fresh(); } catch(e) { st = fresh(); } save(); buildStages(); }
+/* 只允许电脑打开：手机、平板（含 iPad 桌面模式、手机“电脑版网页”）一律拦下 */
+const NOT_PC = IS_MOBILE || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)) || (('ontouchstart' in window || navigator.maxTouchPoints > 0) && Math.min(screen.width, screen.height) < 700);
+function renderPC(){
+  try { au.pause(); } catch(e) {}
+  $('#app').innerHTML = `<section style="max-width:420px;margin:14vh auto;background:#fff;border-radius:16px;padding:28px 22px;text-align:center;box-shadow:0 4px 20px rgba(0,0,0,.06)">
+    <div style="font-size:44px">💻</div><h2 style="margin:8px 0">请用电脑打开</h2>
+    <p class="muted">「${esc(CFG.title)}」只能在电脑上学习，手机和平板无法打开。</p>
+    <p class="muted" style="font-size:13px">请在电脑浏览器（或电脑版飞书）里打开这个链接。</p>
+    <button class="btn" id="cpL" style="margin-top:12px;width:100%">复制课程链接</button><p id="cpM" class="muted" style="font-size:13px" hidden></p></section>`;
+  $('#cpL').onclick = () => { const u = location.href; const done = t => { const m = $('#cpM'); m.hidden = false; m.textContent = t; };
+    try { navigator.clipboard.writeText(u).then(() => done('已复制，发到电脑上打开即可'), () => done(u)); } catch(e) { done(u); } };
+}
 function renderWho(){
   $('#app').innerHTML = `<section style="max-width:440px;margin:12vh auto;background:#fff;border-radius:16px;padding:28px;text-align:center;box-shadow:0 4px 20px rgba(0,0,0,.06)">
     <div style="font-size:40px">👋</div><h2 style="margin:8px 0">${esc(CFG.title)}</h2>
@@ -472,8 +486,9 @@ function renderLock(){
   $('#lkb').onclick = go; $('#lk').onkeydown = e => { if (e.key === 'Enter') go(); };
 }
 function render(){
+  if (CFG.pcOnly && NOT_PC) return renderPC();
   if (locked()) return renderLock();
-  if (st.name && !WHO_OK) return renderWho();
+  if (st.name && !WHO_OK && Array.isArray(CFG.allow) && CFG.allow.length) return renderWho();
   WHO_OK = true;
   if (st.view === 'learn') return renderLearn();
   if (st.view === 'quiz') return renderQuiz();
@@ -614,6 +629,7 @@ function nextPage(){
 }
 function onPageEnd(){
   const p = curPage();
+  if (p.video && CFG.mustWatch && !(st.watched||{})[p.p]) { const v = $('#vd'); if (v) { const nb = $('#next'); if (nb) nb.disabled = true; const sb = $('#sub'); if (sb) sb.textContent = '▶ 请看完这段视频，视频播完自动进入下一页'; v.onended = () => { st.watched = st.watched || {}; st.watched[p.p] = true; save(); onPageEnd(); }; v.play().catch(() => { if (sb) sb.textContent = '▶ 请点击视频播放，看完自动进入下一页'; }); return; } }
   const first = !st.heard[p.p];
   flushPage(first ? '听完页面' : '重听页面');
   st.heard[p.p] = true; save();
@@ -711,8 +727,8 @@ function renderQuiz(){
         ${res?` <span class="fb ${res.ok?'ok':'no'}" style="display:inline-block;padding:2px 8px;font-size:13px">${res.ok?'✓ 正确':'✗ 错误'}${r.pass&&!res.ok?' · 答案 '+q.answer:''}</span>`:''}</div>
         <div class="opts">${q.options.map(o=>{
           let cls = sel.includes(o.k)?'sel':'';
-          if (r && r.pass) { if (q.answer.includes(o.k)) cls='right'; else if (sel.includes(o.k)) cls='wrong'; }
-          return `<button class="opt ${cls}" data-q="${q.id}" data-k="${o.k}" ${r?'disabled':''} aria-pressed="${sel.includes(o.k)}"><b>${o.k}</b><span>${esc(o.t)}</span></button>`; }).join('')}</div>${r&&r.pass&&q.exp?`<p class="rule" style="margin:6px 0 0">解析：${esc(q.exp)}</p>`:""}</div>`; }).join('')}
+          let tg = ''; if (r && r.pass) { const ok = q.answer.includes(o.k), me = sel.includes(o.k); if (ok && me) { cls='right'; tg='✓ 你选的'; } else if (ok) { cls='right miss'; tg='漏选'; } else if (me) { cls='wrong'; tg='✗ 你选的'; } } else if (r && sel.includes(o.k)) tg='你选的';
+          return `<button class="opt ${cls}" data-q="${q.id}" data-k="${o.k}" ${r?'disabled':''} aria-pressed="${sel.includes(o.k)}"><b>${o.k}</b><span>${esc(o.t)}</span>${tg?`<em class="otag">${tg}</em>`:''}</button>`; }).join('')}</div>${r&&r.pass&&q.exp?`<p class="rule" style="margin:6px 0 0">解析：${esc(q.exp)}</p>`:""}</div>`; }).join('')}
     ${r?'':`<div class="row"><span class="rule" id="qmsg" style="margin-right:auto"></span><button class="btn" id="submit">提交答卷</button></div>`}
   </section>`;
   bindCommon();
