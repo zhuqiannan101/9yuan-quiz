@@ -347,7 +347,7 @@ window.addEventListener('blur', () => { if (!document.hidden) watchAway('切屏'
 window.addEventListener('focus', backAway);
 au.addEventListener('pause', () => { clearTimeout(pauseT); if (au.ended || st.view !== 'learn') return; pauseT = setTimeout(() => { if (au.paused && !document.hidden && document.hasFocus() && st.view === 'learn') bot(who() + '在' + CN + '课已暂停2分钟'); }, 120000); });
 au.addEventListener('play', () => clearTimeout(pauseT));
-au.addEventListener('error', () => { if (window.REVIEW) return; if (st.view !== 'learn' || !au.getAttribute('src')) return; const p = curPageSafe(); if (!p) return; if (!au.dataset.retried) { au.dataset.retried = 1; const t = au.currentTime; au.src = au.src + (au.src.includes('?') ? '&' : '?') + 'r=' + Date.now(); au.currentTime = t; play(); return; } st.heard[p.p] = true; save(); const nb = $('#next'); if (nb) nb.disabled = false; const sub = $('#sub'); if (sub) sub.textContent = '本页声音加载失败，可以看字幕后直接点「下一页」继续。'; });
+au.addEventListener('error', () => { if (window.REVIEW) return; if (st.view !== 'learn' || !au.getAttribute('src')) return; const p = curPageSafe(); if (!p) return; if (!au.dataset.retried) { au.dataset.retried = 1; const t = au.currentTime; au.src = au.src + (au.src.includes('?') ? '&' : '?') + 'r=' + Date.now(); au.currentTime = t; play(); return; } st.heard[p.p] = true; save(); const nb = $('#next'); if (nb) nb.disabled = needAns(p); if (needAns(p) && !document.querySelector('.modal')) askInteract(p); const sub = $('#sub'); if (sub) sub.textContent = '本页声音加载失败，可以看字幕后直接点「下一页」继续。'; });
 au.addEventListener('ended', () => { if (window.REVIEW) return; playing = false; updPlayBtn(); onPageEnd(); });
 au.addEventListener('pause', () => {
   playing = false; updPlayBtn(); endStall();
@@ -551,7 +551,7 @@ function renderLearn(autoplay){
     <div class="prog" aria-hidden="true"><div id="progfill"></div></div>
     <span class="time" id="time">0:00 / ${fmt(total)}</span>
     <div class="speed" role="group" aria-label="语速">${[1,1.25,1.5].map(r=>`<button data-r="${r}" class="${r===rate?'on':''}">${r}x</button>`).join('')}</div>
-    <button class="btn" id="next" ${heard?'':'disabled'}>${st.cur.p===s.pages.length-1?(s.quiz.length?'去做阶段小测':'完成本阶段'):'下一页'}</button>
+    <button class="btn" id="next" ${heard&&!needAns(p)?'':'disabled'}>${st.cur.p===s.pages.length-1?(s.quiz.length?'去做阶段小测':'完成本阶段'):'下一页'}</button>
   </div>
   <div class="dots">${s.pages.map((pg,i)=>`<button class="dot ${st.heard[pg.p]?'heard':''} ${i===st.cur.p?'now':''} ${pg.interact?'q':''}" data-pg="${i}" ${(st.heard[pg.p]||i===st.cur.p)?'':'disabled'} title="${esc(pg.topic)}">${pg.p}</button>`).join('')}</div>
   <details class="full"><summary>展开本页讲解全文</summary><p>${esc(p.script)}</p></details>`;
@@ -567,7 +567,7 @@ function renderLearn(autoplay){
   $('#again').onclick = () => { au.currentTime = 0; play(); };
   $('#prev').onclick = () => goPage(st.cur.p-1);
   $('#next').onclick = () => nextPage();
-  document.querySelectorAll('[data-pg]').forEach(b => b.onclick = () => goPage(+b.dataset.pg));
+  document.querySelectorAll('[data-pg]').forEach(b => b.onclick = () => { const i = +b.dataset.pg; if (i > st.cur.p && needAns(p)) return nextPage(); goPage(i); });
   document.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { rate = +b.dataset.r; au.playbackRate = rate;
     document.querySelectorAll('[data-r]').forEach(x=>x.classList.toggle('on', x===b)); });
   if (autoplay) {
@@ -581,8 +581,11 @@ function renderLearn(autoplay){
 }
 function navStop(){ endPause(false); if (!au.paused) { navPause = true; au.pause(); } }
 function goPage(i){ navStop(); flushPage('学习页面(未听完)'); st.cur.p = i; save(); renderLearn(true); }
+// 有随堂互动的页：没答对（重讲类）前不能往后翻
+function needAns(p){ return !!(p && p.interact && !window.REVIEW && !(st.answered||{})[p.p]); }
 function nextPage(){
   const s = curStage();
+  { const p = curPage(); if (needAns(p)) { const sb = $('#sub'); if (st.heard[p.p] && !playing && !document.querySelector('.modal')) askInteract(p); else if (sb) sb.textContent = '本页有随堂互动题，听完并答对后才能进入下一页。'; return; } }
   if (st.cur.p < s.pages.length-1) return goPage(st.cur.p+1);
   navStop();
   if (s.quiz.length) return showQuiz(st.cur.s);
@@ -597,7 +600,7 @@ function onPageEnd(){
   const first = !st.heard[p.p];
   flushPage(first ? '听完页面' : '重听页面');
   st.heard[p.p] = true; save();
-  const nb = $('#next'); if (nb) nb.disabled = false;
+  const nb = $('#next'); if (nb) nb.disabled = needAns(p);
   if (pendingAfter) { const f = pendingAfter; pendingAfter = null; if (f.page === p.p) return f(); }
   if (p.interact && (first || !st.answered?.[p.p])) return askInteract(p);
   setTimeout(() => { if (!playing && st.view==='learn' && curPage()===p && !document.querySelector('.modal')) nextPage(); }, 1200);
